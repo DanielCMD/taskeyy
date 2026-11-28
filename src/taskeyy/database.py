@@ -102,13 +102,45 @@ class TaskDatabase:
                 priority TEXT DEFAULT 'Média',
                 origin TEXT,
                 origin_detail TEXT,
+                assignee TEXT,
                 date_created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 date_start DATE,
                 date_planned DATE,
-                date_real DATE
+                date_real TIMESTAMP
             )
             """
         )
+
+        # Adiciona a coluna 'assignee' se a tabela ja existia (migracao)
+        cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS assignee TEXT")
+
+        # Migracao de fuso: converte as colunas TIMESTAMP (sem fuso)
+        # para TIMESTAMPTZ, interpretando os valores existentes como UTC
+        # (que e o que o CURRENT_TIMESTAMP do Neon grava hoje).
+        # Se a coluna for DATE, o bloco nao faz nada: nao ha fuso a corrigir.
+        for coluna in ("date_created", "date_real"):
+            cursor.execute(
+                f"""
+                DO $$
+                DECLARE
+                    tipo text;
+                BEGIN
+                    SELECT data_type INTO tipo
+                    FROM information_schema.columns
+                    WHERE table_name = 'tasks' AND column_name = '{coluna}';
+
+                    IF tipo = 'timestamp without time zone' THEN
+                        ALTER TABLE tasks
+                            ALTER COLUMN {coluna} TYPE TIMESTAMPTZ
+                            USING {coluna} AT TIME ZONE 'UTC';
+                    ELSIF tipo = 'date' THEN
+                        ALTER TABLE tasks
+                            ALTER COLUMN {coluna} TYPE TIMESTAMPTZ
+                            USING {coluna}::timestamp AT TIME ZONE 'America/Sao_Paulo';
+                    END IF;
+                END $$;
+                """
+            )
 
         # 3. Table: comments
         cursor.execute(
@@ -225,6 +257,30 @@ class TaskDatabase:
         return [dict(row) for row in cursor.fetchall()]
 
 
+    def get_all_tasks(self) -> list[dict]:
+        """
+        Retrieve every task, with the name of its list.
+
+        The dashboard needs all tasks at once; doing one query per list
+        works but is wasteful.
+        """
+
+        cursor = self.conn.cursor(
+            cursor_factory=psycopg2.extras.DictCursor
+        )
+
+        cursor.execute(
+            """
+            SELECT t.*, l.name AS list_name
+            FROM tasks t
+            LEFT JOIN lists l ON l.id = t.list_id
+            ORDER BY t.date_created DESC
+            """
+        )
+
+        return [dict(row) for row in cursor.fetchall()]
+
+
     def get_dashboard_stats(self) -> dict:
         """
         Calculate dashboard statistics for all tasks.
@@ -271,9 +327,13 @@ class TaskDatabase:
         
         # --- TAREFAS CONCLUÍDAS (MÉTRICAS DE PRODUTIVIDADE) ---
         
-        # Finalizadas hoje
+        # Finalizadas hoje (convertendo de UTC para o fuso de Sao Paulo)
         cursor.execute(
-            "SELECT COUNT(*) FROM tasks WHERE status = 'Feito' AND date_real::date = %s",
+            """
+            SELECT COUNT(*) FROM tasks
+            WHERE status = 'Feito'
+              AND (date_real AT TIME ZONE 'America/Sao_Paulo')::date = %s
+            """,
             (today,)
         )
         done_today = cursor.fetchone()[0]
@@ -281,7 +341,11 @@ class TaskDatabase:
         # Finalizadas nos últimos 7 dias
         seven_days_ago = today - timedelta(days=7)
         cursor.execute(
-            "SELECT COUNT(*) FROM tasks WHERE status = 'Feito' AND date_real::date >= %s",
+            """
+            SELECT COUNT(*) FROM tasks
+            WHERE status = 'Feito'
+              AND (date_real AT TIME ZONE 'America/Sao_Paulo')::date >= %s
+            """,
             (seven_days_ago,)
         )
         done_last_7_days = cursor.fetchone()[0]
@@ -304,6 +368,7 @@ class TaskDatabase:
         priority: str = "Média",
         origin: str = "",
         origin_detail: str = "",
+        assignee: str = "",
         date_start: str = None,
         date_planned: str = None,
         date_real: str = None
@@ -317,8 +382,8 @@ class TaskDatabase:
         cursor.execute(
             """
             INSERT INTO tasks 
-            (list_id, title, description, status, priority, origin, origin_detail, date_start, date_planned, date_real)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            (list_id, title, description, status, priority, origin, origin_detail, assignee, date_start, date_planned, date_real)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 list_id,
@@ -328,6 +393,7 @@ class TaskDatabase:
                 priority,
                 origin,
                 origin_detail,
+                assignee,
                 date_start if date_start else None,
                 date_planned if date_planned else None,
                 date_real if date_real else None
@@ -380,7 +446,8 @@ class TaskDatabase:
         priority: str,
         status: str,
         origin: str,
-        date_planned: str
+        date_planned: str,
+        assignee: str = ""
     ) -> None:
         """
         Update the details of a specific task.
@@ -396,7 +463,8 @@ class TaskDatabase:
                 priority = %s, 
                 status = %s, 
                 origin = %s, 
-                date_planned = %s
+                date_planned = %s,
+                assignee = %s
             WHERE id = %s
             """,
             (
@@ -406,6 +474,7 @@ class TaskDatabase:
                 status,
                 origin,
                 date_planned,
+                assignee,
                 task_id
             )
         )

@@ -46,6 +46,7 @@ def render_tasks_panel(db: TaskDatabase) -> None:
     filter_origin = []
     filter_priority = []
     filter_status = []
+    filter_assignee = []
 
     with col_filter:
         with st.popover("🔍 Filtrar", use_container_width=True):
@@ -55,10 +56,14 @@ def render_tasks_panel(db: TaskDatabase) -> None:
             origens = sorted(list(set(t["origin"] for t in all_tasks if t["origin"])))
             prioridades = ["Crítico", "Alta", "Média", "Baixa"]
             status_opcoes = ["Backlog", "Fazendo", "Bloqueio", "Feito"]
-            
+            responsaveis = sorted(
+                set(t["assignee"] for t in all_tasks if t.get("assignee"))
+            )
+
             filter_origin = st.multiselect("Origem", origens, key="filter_origin")
             filter_priority = st.multiselect("Prioridade", prioridades, key="filter_priority")
             filter_status = st.multiselect("Status", status_opcoes, key="filter_status")
+            filter_assignee = st.multiselect("Responsável", responsaveis, key="filter_assignee")
 
     with col_new:
         # O botão de nova tarefa abre o formulário (que fica embaixo do popover)
@@ -74,13 +79,24 @@ def render_tasks_panel(db: TaskDatabase) -> None:
                     status = st.selectbox("Status", ["Backlog", "Fazendo", "Bloqueio", "Feito"])
                 with col2:
                     origin = st.text_input("Origem (ex: Projeto X)")
-                    date_planned = st.date_input("Data Planejada", value=None)
+                    assignee = st.text_input("Responsável")
+
+                date_planned = st.date_input("Data Planejada", value=None)
                     
                 submitted = st.form_submit_button("Salvar Tarefa", type="primary")
                 
                 if submitted and title.strip():
                     date_str = date_planned.strftime("%Y-%m-%d") if date_planned else None
-                    db.create_task(list_id, title, desc, status, priority, origin, date_planned=date_str)
+                    db.create_task(
+                        list_id,
+                        title,
+                        desc,
+                        status,
+                        priority,
+                        origin,
+                        assignee=assignee,
+                        date_planned=date_str,
+                    )
                     st.toast("Tarefa criada com sucesso!", icon="✅")
                     st.rerun()
 
@@ -96,6 +112,8 @@ def render_tasks_panel(db: TaskDatabase) -> None:
         tasks = [t for t in tasks if t["priority"] in filter_priority]
     if filter_status:
         tasks = [t for t in tasks if t["status"] in filter_status]
+    if filter_assignee:
+        tasks = [t for t in tasks if t.get("assignee") in filter_assignee]
 
     # --- LISTA DE TAREFAS ---
     if not tasks:
@@ -112,8 +130,11 @@ def render_tasks_panel(db: TaskDatabase) -> None:
                     display_title = display_title[:90] + "..."
                 
                 st.markdown(f"**{display_title}**")
-                #st.caption(f"Status: {task['status']} | Origem: {task['origin'] or 'N/A'} | Prioridade: {task['priority']}")
-                st.caption(f"{task['status']} | {task['origin'] or 'N/A'} | {task['priority']}")
+                responsavel = task.get("assignee") or "sem responsável"
+                st.caption(
+                    f"{task['status']} | {task['origin'] or 'N/A'} | "
+                    f"{task['priority']} | {responsavel}"
+                )
                     
             with col_btn:
                 if st.button("↗", key=f"btn_card_{task['id']}", help="Abrir Detalhes"):
