@@ -12,11 +12,16 @@ BRT = ZoneInfo("America/Sao_Paulo")
 def _format_datetime(value, fmt: str = "%d/%m/%Y %H:%M") -> str:
     """
     Formata um datetime vindo do banco (UTC) no fuso de Sao Paulo.
+
+    Quando o horario for exatamente meia-noite, exibe so a data:
+    as tarefas antigas foram gravadas em coluna DATE e nao tinham hora.
     """
     if not value:
         return "N/A"
     if getattr(value, "tzinfo", None) is not None:
         value = value.astimezone(BRT)
+    if "%H" in fmt and (value.hour, value.minute) == (0, 0):
+        fmt = "%d/%m/%Y"
     return value.strftime(fmt)
 
 

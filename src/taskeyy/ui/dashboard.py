@@ -148,8 +148,21 @@ def render_activity_report(df: pd.DataFrame) -> None:
     detalhe = recorte[
         ["date_real", "list_name", "title", "responsavel", "priority", "origin"]
     ].copy()
-    detalhe["date_real"] = detalhe["date_real"].dt.strftime("%d/%m/%Y %H:%M")
+
+    # Ordena pelo datetime, antes de formatar: string dd/mm/aaaa nao ordena.
     detalhe = detalhe.sort_values("date_real", ascending=False)
+
+    # Tarefas antigas foram gravadas em coluna DATE: o horario nunca
+    # existiu. Quando vier meia-noite, exibimos so a data para nao
+    # sugerir uma precisao que o dado nao tem.
+    sem_hora = (detalhe["date_real"].dt.hour == 0) & (
+        detalhe["date_real"].dt.minute == 0
+    )
+    formatado = detalhe["date_real"].dt.strftime("%d/%m/%Y %H:%M")
+    formatado = formatado.where(
+        ~sem_hora, detalhe["date_real"].dt.strftime("%d/%m/%Y")
+    )
+    detalhe["date_real"] = formatado
 
     st.dataframe(
         detalhe,
